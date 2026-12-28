@@ -683,6 +683,47 @@ def test_cli_check_passes_a_fresh_copy_and_fails_a_stale_or_missing_one(tmp_path
     assert "is stale" in result.output
 
 
+_SINCE = (
+    "id: https://ex.org/s\nname: s\ndefault_prefix: s\nimports: [linkml:types]\n"
+    "prefixes: {s: https://ex.org/s/, linkml: https://w3id.org/linkml/, schema: http://schema.org/}\n"
+    "classes: {Entry: {slots: [key, superseded_by, label, old], attributes: {note: }}, Work: {slots: [key]}}\n"
+    "slots: {key: {identifier: true}, superseded_by: , label: {slot_uri: %s}, old: }\n"
+)
+
+
+def test_cli_lists_the_keys_and_types_that_moved_since_the_last_copy(tmp_path):
+    """The last copy was written beside a lokf.yaml with no superseded_by, from
+    a source in which label was not schema:name."""
+    full = yaml.safe_load(LOKF.read_text(encoding="utf-8"))
+    del full["slots"]["superseded_by"]
+    full["classes"]["Concept"]["slots"].remove("superseded_by")
+    before = tmp_path / "before.yaml"
+    before.write_text(yaml.safe_dump(full, sort_keys=False), encoding="utf-8")
+    source, out = tmp_path / "s.yaml", tmp_path / "s_lokf.yaml"
+    source.write_text(_SINCE % "s:label", encoding="utf-8")
+    first = runner.invoke(app, ["adapt", str(source), "--lokf", str(before), "-o", str(out)])
+    assert first.exit_code == 0, first.output
+    assert "since the last copy" not in first.output
+
+    source.write_text(
+        (_SINCE % "schema:name").replace(", old]", "]").replace(", old: }", "}").replace("Work:", "Agent:")
+        .replace("Agent: {", "Agent: {class_uri: s:Work, "), encoding="utf-8")
+    args = ["adapt", str(source), "--lokf", str(LOKF), "-o", str(out)]
+    moved = "moved since the last copy: superseded_by -> s_superseded_by, label -> title, Work -> SAgent\n"
+    stale = runner.invoke(app, [*args, "--check"])
+    assert stale.exit_code == 1
+    assert moved in stale.output and "gone since the last copy: old\n" in stale.output
+    assert "they differ in: classes, slots, notes\n" in stale.output
+
+    again = runner.invoke(app, args)
+    assert again.exit_code == 0, again.output
+    assert moved in again.output and "gone since the last copy: old\n" in again.output
+    assert "since the last copy" not in runner.invoke(app, args).output  # nothing moved this time
+
+    out.write_text("# another comment\n" + out.read_text(encoding="utf-8"), encoding="utf-8")
+    assert "they differ in: the comment at the top\n" in runner.invoke(app, [*args, "--check"]).output
+
+
 def test_cli_reports_a_fold_and_check_holds_the_copy_to_it(tmp_path):
     out = tmp_path / "copy.yaml"
     fold = ["--fold", "name=title"]

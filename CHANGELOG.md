@@ -13,6 +13,12 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+### Added
+
+- `lokf adapt` lists the keys and types that moved or went since the copy it
+  replaces, and `--check` says what differs in a stale one. A bundle had to
+  find a renamed key by the value missing from its RDF.
+
 ## [0.13.0] — 2026-12-24
 
 ### Added

@@ -682,12 +682,22 @@ def adapt(
         typer.echo(f"  {line}")
     if report.problems:
         raise typer.Exit(1)
+    try:
+        last = yaml.safe_load(out.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError):
+        last = None
+    last = last if isinstance(last, dict) else {}  # no copy there, or none that can be read
+    since = adapter.since(last, schema, report)
     if check:
         if not out.exists():
             _err(f"{out} does not exist; run without --check to write it.")
             raise typer.Exit(1)
         if out.read_text(encoding="utf-8") != text:
             _err(f"{out} is stale: it differs from a fresh `lokf adapt` over {vocab.name} and {lokf_path.name}.")
+            for line in since:
+                _err(f"  {line}")
+            differ = [k for k in {**last, **schema} if last.get(k) != schema.get(k)]
+            _err(f"  they differ in: {', '.join(differ) or 'the comment at the top'}")
             raise typer.Exit(1)
     if dry_run or check:
         # Verify what would be written, so a dry run reports what a real one would.
@@ -724,6 +734,10 @@ def adapt(
     if problems:
         raise typer.Exit(1)
     typer.echo(f"  verified beside {lokf_path.name}{' (dry run, nothing written)' if dry_run else ''}")
+    for line in since:
+        typer.echo(f"  {line}")
+    if since:
+        typer.echo("  Change those names in the concepts that write them.")
     typer.echo("It is a LOKF domain vocabulary: pass it as --schema, or import it from one of your own beside lokf.yaml:")
     typer.echo(f"  imports: [linkml:types, lokf, {out.stem}]")
 

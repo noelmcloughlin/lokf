@@ -48,7 +48,19 @@ record them for anyone who opens the file.
 | `--fold S=L` | Fold the schema's slot `S`, or attribute `Class.attr`, into LOKF's slot `L`, for one that declares no mapping; repeatable. A name missing on either side is refused, and so is a shape that differs from `L`'s. |
 | `--keep S` | Leave slot `S`, or attribute `Class.attr`, out of the fold by IRI; repeatable. It is renamed or kept as it would be without the mapping, and the copy's notes record it. |
 | `--dry-run` | Print the report and verify the copy; write nothing. |
-| `--check` | Write nothing; exit 1 unless `--output` already holds exactly this copy and it verifies. |
+| `--check` | Write nothing; exit 1 unless `--output` already holds exactly this copy and it verifies. For a stale copy it lists the parts that differ. |
+
+## Writing a copy again
+
+A newer `lokf.yaml` or source schema can rename a key that your concepts
+write. When the output file already holds a copy, the report names each key
+and type that moved, found by its IRI, and each one that is gone:
+
+```text
+  moved since the last copy: superseded_by -> d_superseded_by
+```
+
+Change those names in your concepts. `--check` lists them for a stale copy.
 
 ## Combining schemas
 

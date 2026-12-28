@@ -1060,6 +1060,42 @@ def verify(
     return problems
 
 
+# --- since the copy it replaces -------------------------------------------------
+
+def _written_names(schema: dict) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """The keys, and the types, that a bundle can write under the copy *schema*,
+    each with the IRIs it stands for."""
+    prefixes, base = schema.get("prefixes") or {}, _default_curie_base(schema)
+    keys: dict[str, set[str]] = {}
+    types: dict[str, set[str]] = {}
+    classes = {name: cls or {} for name, cls in (schema.get("classes") or {}).items()}
+    for name, cls in classes.items():
+        iri = cls.get("class_uri") or f"{base}{camelcase(name)}"
+        types.setdefault(camelcase(name), set()).add(_expand(iri, prefixes))
+    for slots in (schema.get("slots"), *(cls.get("attributes") for cls in classes.values())):
+        for name, slot in (slots or {}).items():
+            slot = slot or {}
+            iri = slot.get("slot_uri") or f"{base}{underscore(name)}"
+            keys.setdefault(slot.get("alias") or underscore(name), set()).add(_expand(iri, prefixes))
+    return keys, types
+
+
+def since(old: dict, new: dict, report: Report) -> list[str]:
+    """What a bundle written under the copy *old* must change under *new*: the
+    keys and types that have another name now, found by IRI, and those gone."""
+    lokfs = {underscore(n.rpartition(".")[2]): t for n, t in {**report.dropped, **report.folded_into}.items()}
+    moved, gone = [], []
+    for before, after, served in zip(_written_names(old), _written_names(new), (lokfs, {})):
+        for name in (n for n in before if n not in after):
+            now = [n for n in after if n not in before and after[n] & before[name]]
+            to = now[0] if len(now) == 1 else served.get(name)
+            if to:
+                moved.append(f"{name} -> {to}")
+            else:
+                gone.append(name)
+    return [f"{what} since the last copy: {', '.join(names)}" for what, names in (("moved", moved), ("gone", gone)) if names]
+
+
 # --- the whole thing -----------------------------------------------------------
 
 def header(report: Report) -> str:
