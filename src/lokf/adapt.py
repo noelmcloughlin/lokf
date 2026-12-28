@@ -98,6 +98,14 @@ _NARROWER = {
 _IRI_SYNONYMS = (("http://schema.org/", "https://schema.org/"),)
 
 
+# libyaml reads a large schema in a tenth of the time, and gives the same result.
+_Loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _load(text: str):
+    return yaml.load(text, Loader=_Loader)
+
+
 @dataclass
 class Renames:
     """Old name -> new name, per kind. ``elements`` covers classes, enums and
@@ -163,7 +171,7 @@ def fold_imports(vocab: pathlib.Path) -> tuple[dict, list[str]]:
     ``linkml:`` ones) merged into it. The importing schema's definitions win
     on a shared name, as they do for LinkML. Returns the dict and the imports
     folded. An import is a sibling ``<name>.yaml``, as LinkML resolves it."""
-    root = yaml.safe_load(vocab.read_text(encoding="utf-8"))
+    root = _load(vocab.read_text(encoding="utf-8"))
     if not isinstance(root, dict):
         raise ValueError(f"{vocab.name} is not a LinkML schema (a YAML mapping)")
     folded: list[str] = []
@@ -210,7 +218,7 @@ def fold_imports(vocab: pathlib.Path) -> tuple[dict, list[str]]:
             if path in seen:
                 continue
             seen.add(path)
-            part = yaml.safe_load(path.read_text(encoding="utf-8"))
+            part = _load(path.read_text(encoding="utf-8"))
             for section, defs in folded_view(part, path.parent).items():
                 merge(acc, section, defs)
             folded.append(name)
@@ -281,7 +289,7 @@ def _neighbours(beside, lokf: pathlib.Path) -> list[tuple[pathlib.Path, dict]]:
                 module = view.schema_map[key]
                 if key.startswith("linkml:") or module.id == core_id:
                     continue
-                data = yaml.safe_load(yaml_dumper.dumps(module))
+                data = _load(yaml_dumper.dumps(module))
                 for section in (*_SECTIONS, "prefixes"):
                     definitions.setdefault(section, {}).update(data.get(section) or {})
             neighbours.append((path, _with_attributes(definitions)))
@@ -664,7 +672,7 @@ def _effective_slot(schema: dict, name: str, cname: str | None = None, view=None
         fields.add("range")
     if "structured_pattern" in fields:
         fields.add("pattern")
-    induced = yaml.safe_load(yaml_dumper.dumps(view.induced_slot(name, cname)))
+    induced = _load(yaml_dumper.dumps(view.induced_slot(name, cname)))
     return {k: v for k, v in induced.items() if k in fields}
 
 
@@ -863,6 +871,8 @@ def fold_twins(schema: dict, folds: dict[str, str], renamed: dict[str, str] | No
     slots named like the target (its own ``title``) is renamed first. *renamed*
     maps each class and attribute to its name since then. Returns *folds* in
     the schema's order, slots first."""
+    if not folds:
+        return {}  # as most schemas: nothing to fold, and no view to build
     renamed = renamed or {}
     slots = schema.get("slots") or {}
     classes = schema.get("classes") or {}
@@ -1023,7 +1033,7 @@ def verify(
     attribute names and prefix bindings for collisions."""
     from linkml_runtime.utils.schemaview import SchemaView
 
-    schema = yaml.safe_load(adapted.read_text(encoding="utf-8"))
+    schema = _load(adapted.read_text(encoding="utf-8"))
     try:
         neighbours = _neighbours(beside, lokf)
     except ValueError as exc:
@@ -1038,7 +1048,9 @@ def verify(
     schema["imports"].extend(str(path.with_suffix("")) for path, _ in neighbours)
     with tempfile.TemporaryDirectory() as tmp:
         probe = pathlib.Path(tmp) / adapted.name
-        probe.write_text(yaml.safe_dump(schema, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        # Only SchemaView reads this file, so libyaml may write it too.
+        dumper = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+        probe.write_text(yaml.dump(schema, Dumper=dumper, sort_keys=False, allow_unicode=True), encoding="utf-8")
         try:
             view = SchemaView(str(probe), importmap={"lokf": str(lokf.resolve().with_suffix(""))})
             classes, slots = view.all_classes(), view.all_slots()

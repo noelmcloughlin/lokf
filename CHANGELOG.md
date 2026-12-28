@@ -15,8 +15,10 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ### Changed
 
-- `lokf adapt` takes a third to a half less time on a large schema. It builds a
-  slot's full definition only when the slot has an IRI that LOKF also uses.
+- `lokf adapt` takes a third of the time on a large schema. It builds a
+  slot's full definition only when the slot has an IRI that LOKF also uses,
+  reads YAML with libyaml where PyYAML has it, and builds no second view of a
+  schema with nothing to fold.
 
 ## [0.13.0] — 2026-12-24
 
