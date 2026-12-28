@@ -306,6 +306,11 @@ def _neighbour_problems(schema: dict, neighbours) -> list[str]:
     return problems
 
 
+def _listed(value) -> list:
+    """*value* as a list: LinkML reads one value where it takes many."""
+    return value if isinstance(value, list) else [] if value is None else [value]
+
+
 def _map(value, mapping: dict[str, str]):
     if isinstance(value, str):
         return mapping.get(value, value)
@@ -799,7 +804,23 @@ def find_folds(
         iri = same.standardize_uri(_expand(slot["slot_uri"], lokf_prefixes), passthrough=True)
         targets.setdefault(iri, []).append(n)
 
+    def written(key: str) -> set[str]:
+        """Every IRI the schema writes for *key*, on it and on what it inherits
+        from. :func:`definition` finds no other, and costs far more."""
+        cname, _, name = key.rpartition(".")
+        places = [slots.get(n) for n in view.slot_ancestors(name)] if name in slots else []
+        for c in view.class_ancestors(cname) if cname else ():
+            cls = classes.get(c) or {}
+            places += [(cls.get(section) or {}).get(name) for section in ("attributes", "slot_usage")]
+        return {
+            i for p in places if isinstance(p, dict)
+            for i in (p.get("slot_uri"), *_listed(p.get("exact_mappings"))) if isinstance(i, str)
+        }
+
     def by_iri(key: str, what: str) -> None:
+        # Few slots carry an IRI of LOKF's, so look before building a definition.
+        if not any(same.standardize_uri(_expand(i, prefixes), passthrough=True) in targets for i in written(key)):
+            return
         elem, usages = definition(key)
         iris = [i for i in (elem.get("slot_uri"), *(elem.get("exact_mappings") or [])) if isinstance(i, str)]
         hits = sorted({

@@ -275,6 +275,20 @@ def test_a_slot_with_the_iri_of_lokfs_title_folds_into_it_not_into_lokfs_name(tm
     assert schema["slots"]["short_label"]["is_a"] == "title"
 
 
+def test_only_a_slot_with_an_iri_of_lokfs_has_its_definition_built(tmp_path, monkeypatch):
+    """Building one is most of the run on a large schema, and few slots fold."""
+    built = []
+    build = A._effective_slot
+    monkeypatch.setattr(
+        A, "_effective_slot", lambda schema, name, *a, **kw: built.append(name) or build(schema, name, *a, **kw))
+    schema, _ = A.fold_imports(_folds_schema(tmp_path))
+    folds, _, problems = A.find_folds(schema, load_schema(LOKF))
+    assert problems == []
+    assert folds == {"label": "title", "summary": "description"}
+    # label and summary have one, and short label may inherit label's; uid, title and size have none
+    assert set(built) == {"label", "summary", "short label"}
+
+
 def test_a_fold_carries_the_slots_constraints_and_the_classs_own_win(tmp_path):
     schema, _ = A.adapt(_folds_schema(tmp_path))
     # what the slot required of its values, under what the class already said

@@ -13,6 +13,11 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+### Changed
+
+- `lokf adapt` takes a third to a half less time on a large schema. It builds a
+  slot's full definition only when the slot has an IRI that LOKF also uses.
+
 ## [0.13.0] — 2026-12-24
 
 ### Added
