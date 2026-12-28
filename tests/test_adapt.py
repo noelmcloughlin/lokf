@@ -625,11 +625,12 @@ def test_cli_names_the_lokf_yaml_a_copy_needs_beside_it(tmp_path):
     assert needs not in runner.invoke(app, ["adapt", str(source), "--lokf", str(LOKF)]).output
 
 
-@pytest.mark.parametrize("command", [["convert"], ["query"]])
+@pytest.mark.parametrize("command", [["convert"], ["query"], ["serve"], ["export"]])
 def test_a_schema_that_cannot_load_is_one_line_and_no_traceback(tmp_path, command):
     copy, kb = _adapted(tmp_path), _bundle(tmp_path)
     (tmp_path / "lokf.yaml").unlink()
-    result = runner.invoke(app, [*command, str(kb), *(["ASK {}"] if command == ["query"] else []), "--schema", str(copy)])
+    more = {"query": ["ASK {}"], "export": ["--out-dir", str(tmp_path / "site")]}.get(command[0], [])
+    result = runner.invoke(app, [*command, str(kb), *more, "--schema", str(copy)])
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert "as the schema: " in result.output and "lokf.yaml" in result.output
