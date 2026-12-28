@@ -61,6 +61,8 @@ and type that moved, found by its IRI, and each one that is gone:
 ```
 
 Change those names in your concepts. `--check` lists them for a stale copy.
+A line that starts `moved on some classes` names a key that keeps its name
+on some classes and has a new one on others.
 
 ## Combining schemas
 

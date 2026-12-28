@@ -724,6 +724,17 @@ def test_cli_lists_the_keys_and_types_that_moved_since_the_last_copy(tmp_path):
     assert "they differ in: the comment at the top\n" in runner.invoke(app, [*args, "--check"]).output
 
 
+def test_since_names_a_key_that_gave_one_of_its_iris_to_a_new_key():
+    """The last copy wrote two attributes under one key. Now each has a key of its own."""
+    head = {"id": "https://ex.org/s-lokf", "prefixes": {"s": "https://ex.org/s/"}, "default_prefix": "s"}
+    before = {**head, "slots": {"s_version": {"slot_uri": "s:version"}},
+              "classes": {"Reply": {"attributes": {"s_version": {"slot_uri": "s:replyVersion"}}}}}
+    after = {**head, "slots": {"s_version": {"slot_uri": "s:version"}},
+             "classes": {"Reply": {"attributes": {"Reply_version": {"slot_uri": "s:replyVersion"}}}}}
+    assert A.since(before, after, A.Report()) == ["moved on some classes since the last copy: s_version -> Reply_version"]
+    assert A.since(after, after, A.Report()) == []
+
+
 def test_cli_reports_a_fold_and_check_holds_the_copy_to_it(tmp_path):
     out = tmp_path / "copy.yaml"
     fold = ["--fold", "name=title"]

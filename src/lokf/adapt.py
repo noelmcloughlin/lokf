@@ -1082,18 +1082,24 @@ def _written_names(schema: dict) -> tuple[dict[str, set[str]], dict[str, set[str
 
 def since(old: dict, new: dict, report: Report) -> list[str]:
     """What a bundle written under the copy *old* must change under *new*: the
-    keys and types that have another name now, found by IRI, and those gone."""
+    keys and types that have another name now, found by IRI, and those gone.
+    A key that stays can give one of its IRIs to a new key: the classes that
+    wrote it with that IRI write the new one."""
     lokfs = {underscore(n.rpartition(".")[2]): t for n, t in {**report.dropped, **report.folded_into}.items()}
-    moved, gone = [], []
+    moved, some, gone = [], [], []
     for before, after, served in zip(_written_names(old), _written_names(new), (lokfs, {})):
-        for name in (n for n in before if n not in after):
-            now = [n for n in after if n not in before and after[n] & before[name]]
-            to = now[0] if len(now) == 1 else served.get(name)
-            if to:
+        for name in before:
+            lost = before[name] - after.get(name, set())
+            now = [n for n in after if n not in before and after[n] & lost]
+            if name in after:
+                if now:
+                    some.append(f"{name} -> {' or '.join(now)}")
+            elif to := now[0] if len(now) == 1 else served.get(name):
                 moved.append(f"{name} -> {to}")
             else:
                 gone.append(name)
-    return [f"{what} since the last copy: {', '.join(names)}" for what, names in (("moved", moved), ("gone", gone)) if names]
+    found = (("moved", moved), ("moved on some classes", some), ("gone", gone))
+    return [f"{what} since the last copy: {', '.join(names)}" for what, names in found if names]
 
 
 # --- the whole thing -----------------------------------------------------------
