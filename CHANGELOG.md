@@ -34,6 +34,9 @@ with the 0.x caveat that a minor release may tighten validation.
   the copy a domain vocabulary.
 - `lokf adapt` reports both renames when a class and a slot have one name,
   and `--root` finds that class. The report listed the slot alone.
+- `lokf adapt` renames a class attribute whose key the schema also writes
+  with another IRI: `end` from a `vrs` module becomes `vrs_end`. It refused
+  such a copy, which someone who adapts a published schema cannot repair.
 
 ## [0.13.0] — 2026-12-24
 

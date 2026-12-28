@@ -15,7 +15,8 @@ schema as published, in seven mechanical moves:
 4. rename every other shared name and pin its IRI, so biolink's ``name``
    becomes ``biolink_name`` and still projects as ``rdfs:label``. A class
    attribute and a slot's ``alias`` are frontmatter keys too, so they are
-   renamed as a slot is;
+   renamed as a slot is. An attribute whose key the schema also writes with
+   another IRI is renamed first, as a bundle gives a key one IRI;
 5. fold a slot or class attribute into LOKF's when it means what one of
    LOKF's slots means: its IRI matches, or ``--fold`` names it. Unless
    ``--keep`` holds it back, drop it as step 2 does. Copy its constraints,
@@ -633,6 +634,48 @@ def rename_attributes(schema: dict, places: list[tuple[str, str]], prefix: str) 
             rewrite_refs(part, Renames(slots={old: new}))
             classes[user].update(part["classes"][user])
         renamed[old] = new
+    return renamed
+
+
+def part_keys(schema: dict) -> dict[str, str]:
+    """Rename each class attribute whose key the schema also writes with
+    another IRI, and return ``Class.attr`` -> its new name. A bundle has one
+    JSON-LD context, so a key has one IRI, and :func:`verify` refuses a copy
+    in which one has two. A schema folded from modules often has them:
+    phenopackets has ``end`` in its base module and in its vrs module.
+
+    The slot of that name keeps the key; with no slot, the attributes that have
+    the IRI the schema's default prefix gives the name keep it. Every other
+    attribute takes the prefix of its IRI, ``vrs_end``, when that is not the
+    schema's own and no other IRI of the key has it; else the name of its
+    class, ``Ticket_status``. An identifier is left out: :func:`drop_twins`
+    replaces it with LOKF's ``id``. So is an attribute with an ``alias``."""
+    prefixes, base, own = schema.get("prefixes") or {}, _default_curie_base(schema), schema.get("default_prefix")
+    slots = {underscore(n): (n, s or {}) for n, s in (schema.get("slots") or {}).items()}
+
+    def iri(name: str, definition: dict) -> str:
+        return _expand(definition.get("slot_uri") or f"{base}{underscore(name)}", prefixes)
+
+    found: dict[str, dict[str, list[tuple[str, str, str | None]]]] = {}  # key -> IRI -> (class, attribute, prefix)
+    for cname, name, attr in _attributes(schema):
+        if attr.get("identifier") or attr.get("alias"):
+            continue
+        pfx, colon, _ = str(attr.get("slot_uri") or "").partition(":")
+        foreign = pfx if colon and pfx in prefixes and pfx != own else None
+        found.setdefault(underscore(name), {}).setdefault(iri(name, attr), []).append((cname, name, foreign))
+    renamed: dict[str, str] = {}
+    for key, by_iri in found.items():
+        keeps = iri(*slots[key]) if key in slots else _expand(f"{base}{key}", prefixes)
+        others = {i: places for i, places in by_iri.items() if i != keeps}
+        if len(by_iri) == 1 and (key not in slots or not others):
+            continue
+        used = [places[0][2] for places in others.values()]
+        for places in others.values():
+            foreign = places[0][2]
+            for cname, name, _ in places:
+                by_prefix = foreign and used.count(foreign) == 1
+                new = rename_attributes(schema, [(cname, name)], foreign if by_prefix else camelcase(cname))
+                renamed[f"{cname}.{name}"] = new[name]
     return renamed
 
 
@@ -1305,18 +1348,23 @@ def adapt(
     )
 
     prefix = prefix or schema.get("default_prefix") or vocab.stem
+    parted: dict[str, str] = {}
     freed: dict[str, str] = {}
     try:
+        parted = part_keys(schema)
         freed = free_the_twins(schema, prefix)
     except ValueError as exc:
         report.problems.append(str(exc))
-    if freed:
+    if parted or freed:
         # --fold and --keep name a slot or an attribute as the source does.
         present = {*(schema.get("slots") or {}), *(f"{camelcase(c)}.{n}" for c, n, _ in _attributes(schema))}
+        places = {f"{camelcase(k.rpartition('.')[0])}.{k.rpartition('.')[2]}": new for k, new in parted.items()}
 
         def now(want: str) -> str:
             cname, dot, name = want.rpartition(".")
-            return want if f"{camelcase(cname)}{dot}{name}" in present else f"{cname}{dot}{freed.get(name, name)}"
+            place = f"{camelcase(cname)}{dot}{name}"
+            name = places.get(place, name)
+            return want if place in present else f"{cname}{dot}{freed.get(name, name)}"
 
         folds, keep = {now(k): v for k, v in (folds or {}).items()}, [now(k) for k in keep]
     report.dropped, report.detached = drop_twins(schema)
@@ -1340,7 +1388,7 @@ def adapt(
         tops = rename_shared(schema, shared, prefix)
         # A class and an attribute can have one name: the report then says whose the attribute is.
         placed = {(f"{c}.{n}" if n in tops else n): attrs[n] for c, n in attributes}
-        report.renamed = {**freed, **placed, **tops, **rename_aliases(schema, lokf_dict, prefix)}
+        report.renamed = {**parted, **freed, **placed, **tops, **rename_aliases(schema, lokf_dict, prefix)}
     except ValueError as exc:
         report.problems.append(str(exc))
     report.folded_into = fold_twins(schema, fold, report.renamed, lokf_dict)

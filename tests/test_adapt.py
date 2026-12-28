@@ -565,11 +565,14 @@ def test_an_attribute_is_renamed_where_it_is_inherited_and_no_slot_of_its_name_i
         "slots: {code: {identifier: true}, status: {slot_uri: sdo:creativeWorkStatus}}\n"
     )), keep=["status"], roots=["ticket", "note"])
     # The slot has the IRI of LOKF's status and --keep holds it back from the fold, so it is renamed as before.
+    # The attribute has another IRI, so it cannot share the slot's key, and takes its class's name.
     assert report.problems == []
+    assert report.renamed == {"ticket.status": "Ticket_status", "status": "d_status"}
     classes = schema["classes"]
-    assert list(classes["Ticket"]["attributes"]) == ["d_status"]
-    assert classes["Ticket"]["unique_keys"]["main"]["unique_key_slots"] == ["d_status"]
-    assert classes["Bug"]["slot_usage"] == {"d_status": {"required": True}}
+    assert list(classes["Ticket"]["attributes"]) == ["Ticket_status"]
+    assert classes["Ticket"]["unique_keys"]["main"]["unique_key_slots"] == ["Ticket_status"]
+    assert classes["Bug"]["slot_usage"] == {"Ticket_status": {"required": True}}
+    assert classes["Note"]["slots"] == ["id", "d_status"]
 
 
 def test_a_folded_slot_and_an_attribute_of_its_name_part_ways(tmp_path):
@@ -579,9 +582,87 @@ def test_a_folded_slot_and_an_attribute_of_its_name_part_ways(tmp_path):
     )))
     assert report.problems == []
     assert report.folded_into == {"title": "title"}
-    assert report.renamed == {"title": "d_title"}
+    assert report.renamed == {"ticket.title": "Ticket_title"}
     assert schema["classes"]["Note"]["slots"] == ["id", "title"]  # LOKF's
-    assert list(schema["classes"]["Ticket"]["attributes"]) == ["d_title"]
+    assert list(schema["classes"]["Ticket"]["attributes"]) == ["Ticket_title"]
+
+
+_MODULE = (
+    "id: https://ex.org/{0}\nname: {0}\ndefault_prefix: {0}\nimports: [{1}]\n"
+    "prefixes: {{{0}: https://ex.org/{0}/, linkml: https://w3id.org/linkml/}}\n"
+)
+
+
+def _modules(tmp_path, top: str, **modules: str) -> pathlib.Path:
+    """A schema `top` that imports each of *modules*, written beside it."""
+    for name, text in modules.items():
+        (tmp_path / f"{name}.yaml").write_text(_MODULE.format(name, "linkml:types") + text, encoding="utf-8")
+    source = tmp_path / "top.yaml"
+    source.write_text(_MODULE.format("top", ", ".join(["linkml:types", *modules])) + top, encoding="utf-8")
+    return source
+
+
+def test_attributes_of_one_name_from_two_modules_take_their_modules_prefixes(tmp_path):
+    """Each module gives its attribute its own IRI, and a bundle gives a key one."""
+    source = _modules(
+        tmp_path, "classes: {Visit: {slots: [code], attributes: {note: {}}}}\nslots: {code: {identifier: true}}\n",
+        base="classes: {Span: {attributes: {end: {}, note: {}}}, Age: {is_a: Span, slot_usage: {end: {required: true}}}}\n",
+        vrs="classes: {Interval: {attributes: {end: {range: integer}}}, Band: {attributes: {end: {}}}}\n",
+    )
+    schema, report = A.adapt(source)
+    assert report.problems == []
+    assert report.renamed == {
+        "Span.end": "base_end", "Interval.end": "vrs_end", "Band.end": "vrs_end", "Span.note": "base_note",
+    }
+    classes = schema["classes"]
+    assert classes["Span"]["attributes"]["base_end"] == {"slot_uri": "base:end", "aliases": ["end"]}
+    assert classes["Age"]["slot_usage"] == {"base_end": {"required": True}}
+    assert classes["Interval"]["attributes"]["vrs_end"]["slot_uri"] == "vrs:end"
+    assert list(classes["Visit"]["attributes"]) == ["note"]  # the schema's own keeps the key
+    _view_beside_lokf(tmp_path, source)  # verify() refused this copy: key end had two IRIs
+
+
+def test_an_attribute_takes_its_classs_name_where_a_prefix_does_not_tell_it_apart(tmp_path):
+    source = _folds_schema(tmp_path, _RENAMED_ATTRS + (
+        "classes:\n  thing: {slots: [code, level]}\n"
+        "  alert: {slots: [code], attributes: {level: {slot_uri: d:alertLevel}, state: {slot_uri: d:alertState}}}\n"
+        "  fault: {slots: [code], attributes: {level: {slot_uri: d:faultLevel}, state: {slot_uri: d:faultState}}}\n"
+        "slots: {code: {identifier: true}, level: {}}\n"
+    ))
+    schema, report = A.adapt(source)
+    assert report.problems == []
+    assert report.renamed == {
+        "alert.level": "Alert_level", "fault.level": "Fault_level", "alert.state": "Alert_state", "fault.state": "Fault_state",
+    }
+    assert schema["classes"]["Thing"]["slots"] == ["id", "level"]  # the slot keeps the key
+    assert schema["classes"]["Alert"]["attributes"]["Alert_level"] == {"slot_uri": "d:alertLevel", "aliases": ["level"]}
+    _view_beside_lokf(tmp_path, source)
+
+
+def test_attributes_that_agree_on_an_iri_and_identifiers_keep_their_names(tmp_path):
+    source = _modules(
+        tmp_path, "classes: {Visit: {attributes: {key: {identifier: true}, size: {slot_uri: base:size}}}}\n",
+        base="classes: {Span: {attributes: {key: {identifier: true}, size: {}}}}\n",
+    )
+    schema, report = A.adapt(source)
+    assert report.problems == []
+    assert report.renamed == {}
+    assert report.dropped == {"key": "id"}
+    assert list(schema["classes"]["Span"]["attributes"]) == ["size"]
+
+
+def test_fold_and_keep_take_a_parted_attribute_by_the_name_the_source_gives_it(tmp_path):
+    text = _RENAMED_ATTRS + (
+        "classes:\n  thing: {slots: [code, label]}\n  alert: {slots: [code], attributes: {label: {slot_uri: sdo:name}}}\n"
+        "slots: {code: {identifier: true}, label: {}}\n"
+    )
+    _, report = A.adapt(_folds_schema(tmp_path, text))
+    assert report.renamed == {"alert.label": "sdo_label"}
+    assert report.folded_into == {"alert.sdo_label": "title"}
+    _, report = A.adapt(_folds_schema(tmp_path, text), keep=["alert.label"])
+    assert report.problems == []
+    assert report.kept == ["alert.sdo_label"]
+    assert report.folded_into == {}
 
 
 def test_an_attribute_with_the_iri_of_lokfs_slot_keeps_its_name(tmp_path):
