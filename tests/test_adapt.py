@@ -613,6 +613,28 @@ def test_cli_writes_beside_the_input_by_default(tmp_path):
     assert "imports: [linkml:types, lokf, schema_lokf]" in result.output
 
 
+def test_cli_names_the_lokf_yaml_a_copy_needs_beside_it(tmp_path):
+    source, needs = _folds_schema(tmp_path), f"copy it there from {LOKF}"
+    result = runner.invoke(app, ["adapt", str(source), "--lokf", str(LOKF)])
+    assert result.exit_code == 0, result.output
+    assert needs in result.output
+    # A dry run and a check write no copy, and a folder that has the file needs no note.
+    for option in ("--dry-run", "--check"):
+        assert needs not in runner.invoke(app, ["adapt", str(source), "--lokf", str(LOKF), option]).output
+    (tmp_path / "lokf.yaml").write_text(LOKF.read_text(encoding="utf-8"), encoding="utf-8")
+    assert needs not in runner.invoke(app, ["adapt", str(source), "--lokf", str(LOKF)]).output
+
+
+@pytest.mark.parametrize("command", [["convert"], ["query"]])
+def test_a_schema_that_cannot_load_is_one_line_and_no_traceback(tmp_path, command):
+    copy, kb = _adapted(tmp_path), _bundle(tmp_path)
+    (tmp_path / "lokf.yaml").unlink()
+    result = runner.invoke(app, [*command, str(kb), *(["ASK {}"] if command == ["query"] else []), "--schema", str(copy)])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "as the schema: " in result.output and "lokf.yaml" in result.output
+
+
 def test_cli_dry_run_writes_nothing_but_still_verifies(tmp_path):
     out = tmp_path / "copy.yaml"
     result = runner.invoke(app, ["adapt", str(SCHEMA), "-o", str(out), "--dry-run"])

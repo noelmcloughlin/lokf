@@ -122,6 +122,7 @@ def _domain_schema(schema: Optional[Path], source: Path) -> Optional[Path]:
 def _schema_or_exit(schema: Optional[Path], source: Path) -> Optional[Path]:
     """Resolve the domain vocabulary and build its context up front, so a lean
     install without LinkML fails with an install hint rather than a traceback.
+    A schema LinkML cannot load is one line as well, as it is for ``validate``.
     The context is cached, so the projection that follows does not build it
     again. Returns the file to project under, ``None`` for core LOKF."""
     schema = _domain_schema(schema, source)
@@ -138,6 +139,9 @@ def _schema_or_exit(schema: Optional[Path], source: Path) -> Optional[Path]:
             "--schema needs LinkML, which the core install leaves out.\n"
             "  install:  uv pip install 'lokf[build]'"
         )
+        raise typer.Exit(1)
+    except (OSError, ValueError) as exc:
+        _err(f"cannot use {_shown(schema)} as the schema: {exc}")
         raise typer.Exit(1)
     return schema
 
@@ -726,6 +730,8 @@ def adapt(
     typer.echo(f"  verified beside {lokf_path.name}{' (dry run, nothing written)' if dry_run else ''}")
     typer.echo("It is a LOKF domain vocabulary: pass it as --schema, or import it from one of your own beside lokf.yaml:")
     typer.echo(f"  imports: [linkml:types, lokf, {out.stem}]")
+    if not (dry_run or check or (out.parent / "lokf.yaml").exists()):
+        _err(f"note: a bundle cannot use the copy until its folder holds lokf.yaml; copy it there from {lokf_path}")
 
 
 # ---------------------------------------------------------------------------

@@ -16,6 +16,9 @@ lokf adapt biolink_model.yaml                       # -> biolink_model_lokf.yaml
 lokf adapt biolink_model.yaml -o schema/biolink_lokf.yaml --lokf schema/lokf.yaml
 ```
 
+LinkML looks for `lokf.yaml` in the copy's own folder. When there is none, the
+command prints the path of the one to copy there.
+
 It needs only the core install. Validating or projecting a bundle *under*
 the result needs `lokf[build]`, as `--schema` always does.
 

@@ -13,6 +13,13 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+### Fixed
+
+- `lokf adapt` names the `lokf.yaml` to put beside a copy whose folder has
+  none. Without it the first command that used the copy failed.
+- `lokf convert`, `query` and `serve` print one line, not a traceback, for a
+  `--schema` that LinkML cannot load.
+
 ## [0.13.0] — 2026-12-24
 
 ### Added
