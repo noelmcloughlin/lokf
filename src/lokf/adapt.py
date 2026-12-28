@@ -4,7 +4,7 @@ A domain vocabulary imports ``lokf.yaml`` (SPEC §6.2). LinkML merges the two
 into one namespace, so a copy of a published schema must share no element
 name with ``lokf.yaml``. Its concepts must also descend from ``Concept`` to
 join the bundle's concept union. :func:`adapt` makes that copy from the
-schema as published, in seven mechanical moves:
+schema as published, in eight mechanical moves:
 
 1. fold the schema's own imports into one file, so the copy stands alone;
 2. drop the two slots that cannot coexist with LOKF's, an identifier (LOKF's
@@ -22,7 +22,9 @@ schema as published, in seven mechanical moves:
 6. re-root the schema's top classes on ``Concept``, and warn of an
    attribute on one of them that shadows a slot ``Concept`` lists;
 7. give classes CamelCase names and slots underscored ones: the forms ``type``,
-   frontmatter keys and the JSON-LD context use.
+   frontmatter keys and the JSON-LD context use;
+8. write a ``default_range`` that is not LOKF's on the slots that take it, so
+   it does not reach LOKF's own.
 
 Everything works on the plain YAML dict. SchemaView, from the runtime the
 core install already has, verifies the result beside ``lokf.yaml``.
@@ -989,6 +991,34 @@ def canonical_names(schema: dict, prefix: str) -> tuple[dict[str, str], dict[str
     return renamed, {**r.elements, **r.slots}
 
 
+_RANGED = ("range", "any_of", "all_of", "exactly_one_of", "none_of", "range_expression", "enum_range")
+
+
+def pin_default_range(schema: dict, lokf: dict) -> None:
+    """Write the schema's ``default_range`` on each slot and attribute that
+    takes it, and give the copy the default of *lokf*. LinkML applies the
+    default of the schema it loads to every slot in view, so LOKF's ``title``
+    would be an integer under a schema whose default is one."""
+    theirs, default = schema.get("default_range"), lokf.get("default_range") or "string"
+    if not theirs or theirs == default:
+        return
+    slots = schema.get("slots") or {}
+    in_view = {**(lokf.get("slots") or {}), **slots}
+
+    def ranged(name: str, seen: tuple[str, ...] = ()) -> bool:
+        slot = in_view.get(name) or {}
+        return name not in seen and (any(k in slot for k in _RANGED) or any(
+            ranged(p, (*seen, name)) for p in (slot.get("is_a"), *(slot.get("mixins") or [])) if p))
+
+    holders = [(slots, n) for n in slots if not ranged(n)]
+    for cls in (schema.get("classes") or {}).values():
+        attrs = (cls or {}).get("attributes") or {}
+        holders += [(attrs, n) for n, a in attrs.items() if not any(k in (a or {}) for k in _RANGED)]
+    for section, name in holders:
+        section[name] = {**(section[name] or {}), "range": theirs}
+    schema["default_range"] = default
+
+
 # --- verify -------------------------------------------------------------------
 
 def verify(
@@ -1167,6 +1197,7 @@ def adapt(
     report.tree_roots = [final(n) for n in had_tree_root]
     report.warnings = find_shadows(schema, lokf_dict, report.roots)
 
+    pin_default_range(schema, lokf_dict)
     schema["name"] = name or f"{vocab.stem}_lokf"
     if "id" in schema:
         schema["id"] = f"{str(schema['id']).rstrip('/#')}-lokf"

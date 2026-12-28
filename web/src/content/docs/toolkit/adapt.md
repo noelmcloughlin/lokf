@@ -31,6 +31,7 @@ the result needs `lokf[build]`, as `--schema` always does.
 | re-root | Every rootless, non-mixin class that carries the identifier gets `is_a: Concept`; `tree_root` comes off. | One line puts every class of the schema in the concept union; `KnowledgeBundle` is the document root. |
 | one canonical form | Two names that would canonicalise to one (biolink's `KnowledgeGraph` and `knowledge graph`) are both kept: the canonical spelling keeps its name, the other is renamed as a shared name is. | The rewrite would otherwise keep one definition and lose the other. |
 | canonical names | Class names CamelCased, slot names underscored. | `type`, frontmatter keys and the JSON-LD context all use these forms; derived IRIs do not change. |
+| default range | A `default_range` other than LOKF's `string` is written on each slot that takes it, and the copy's own becomes `string`. | LinkML applies the default of the schema it loads to every slot, so `title` would have to be an integer under a schema whose default is `integer`. |
 | verify | The copy is loaded beside `lokf.yaml` with SchemaView: every reference resolves, no name is shared, every re-rooted class reaches `Concept`. | A copy that fails is not written. |
 
 The report names each move's targets, and the copy's top-level `notes`
@@ -89,7 +90,7 @@ and projects `examples/biolink/`.
 
 - A slot ranged over `uriorcurie` projects as an `xsd:anyURI` literal, a
   class-ranged one as an IRI; that is the schema's choice, kept.
-- An unranged slot takes the schema's `default_range`, usually `string`,
+- An unranged slot has the schema's `default_range`, usually `string`,
   so an object property the schema left unranged projects as a literal.
 - Comments in the source YAML are not carried over; the copy is generated,
   not edited.

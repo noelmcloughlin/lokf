@@ -13,6 +13,12 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+### Fixed
+
+- `lokf adapt` keeps a schema's `default_range` on the schema's own slots.
+  LinkML applied it to LOKF's too, so under `default_range: integer` a
+  concept's `title` had to be a number.
+
 ## [0.13.0] — 2026-12-24
 
 ### Added

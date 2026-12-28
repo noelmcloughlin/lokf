@@ -190,6 +190,36 @@ def test_canonical_names_renames_all_but_one_of_the_names_with_one_form(section,
     assert old not in mapping  # renamed once, as a collision, not again as canonical
 
 
+def test_a_default_range_stays_on_the_schemas_own_slots(tmp_path):
+    """LinkML applies the default of the schema it loads to LOKF's slots too."""
+    source = _folds_schema(tmp_path, (
+        "id: https://ex.org/m\nname: m\ndefault_prefix: m\ndefault_range: integer\nimports: [linkml:types]\n"
+        "prefixes: {m: https://ex.org/m/, linkml: https://w3id.org/linkml/}\n"
+        "classes: {reading: {slots: [code, level, either, child], attributes: {depth: , day: {range: date}}}}\n"
+        "slots:\n  code: {identifier: true}\n  level:\n  either: {any_of: [{range: string}, {range: date}]}\n"
+        "  parent: {range: date}\n  child: {is_a: parent}\n"
+    ))
+    schema, report = A.adapt(source)
+    assert report.problems == []
+    assert schema["default_range"] == "string"
+    assert schema["slots"] == {
+        "level": {"range": "integer"}, "either": {"any_of": [{"range": "string"}, {"range": "date"}]},
+        "parent": {"range": "date"}, "child": {"is_a": "parent"},
+    }
+    assert schema["classes"]["Reading"]["attributes"] == {"depth": {"range": "integer"}, "day": {"range": "date"}}
+
+    view = _view_beside_lokf(tmp_path, source)
+    assert view.induced_slot("title", "Reading").range == "string"
+    assert view.induced_slot("level", "Reading").range == "integer"
+
+
+@pytest.mark.parametrize("line", ["", "default_range: string\n"])
+def test_a_default_range_that_is_lokfs_is_left_as_it_is(tmp_path, line):
+    schema, _ = A.adapt(_folds_schema(tmp_path, line + _FOLDS))
+    assert schema.get("default_range") == (yaml.safe_load(line) or {}).get("default_range")
+    assert schema["slots"]["size"] == {}
+
+
 def test_adapt_is_deterministic_and_reports_every_move():
     one, report = A.adapt(SCHEMA)
     two, _ = A.adapt(SCHEMA)
