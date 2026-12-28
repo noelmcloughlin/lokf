@@ -994,14 +994,17 @@ def canonical_names(schema: dict, prefix: str) -> tuple[dict[str, str], dict[str
 _RANGED = ("range", "any_of", "all_of", "exactly_one_of", "none_of", "range_expression", "enum_range")
 
 
-def pin_default_range(schema: dict, lokf: dict) -> None:
+def pin_default_range(schema: dict, lokf: dict) -> list[str]:
     """Write the schema's ``default_range`` on each slot and attribute that
     takes it, and give the copy the default of *lokf*. LinkML applies the
     default of the schema it loads to every slot in view, so LOKF's ``title``
-    would be an integer under a schema whose default is one."""
+    would be an integer under a schema whose default is one. Returns a warning
+    for each ``slot_usage`` that the written range now narrows: one that gives
+    such a slot an ``any_of`` and no ``range``, where LinkML let the ``any_of``
+    stand in for a default and asks for both of a written range."""
     theirs, default = schema.get("default_range"), lokf.get("default_range") or "string"
     if not theirs or theirs == default:
-        return
+        return []
     slots = schema.get("slots") or {}
     in_view = {**(lokf.get("slots") or {}), **slots}
 
@@ -1017,6 +1020,15 @@ def pin_default_range(schema: dict, lokf: dict) -> None:
     for section, name in holders:
         section[name] = {**(section[name] or {}), "range": theirs}
     schema["default_range"] = default
+    pinned = {name for section, name in holders}
+    return [
+        f"class {cname} gives slot {name} ranges in slot_usage with no `range`, and the slot now has the "
+        f"schema's default range, {theirs}, so LinkML asks for both; "
+        "give that slot_usage a `range` in the source schema, such as a class whose class_uri is linkml:Any"
+        for cname, cls in (schema.get("classes") or {}).items()
+        for name, usage in ((cls or {}).get("slot_usage") or {}).items()
+        if name in pinned and isinstance(usage, dict) and "range" not in usage and any(k in usage for k in _RANGED)
+    ]
 
 
 # --- verify -------------------------------------------------------------------
@@ -1197,7 +1209,7 @@ def adapt(
     report.tree_roots = [final(n) for n in had_tree_root]
     report.warnings = find_shadows(schema, lokf_dict, report.roots)
 
-    pin_default_range(schema, lokf_dict)
+    report.warnings.extend(pin_default_range(schema, lokf_dict))
     schema["name"] = name or f"{vocab.stem}_lokf"
     if "id" in schema:
         schema["id"] = f"{str(schema['id']).rstrip('/#')}-lokf"

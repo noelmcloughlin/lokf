@@ -17,7 +17,8 @@ with the 0.x caveat that a minor release may tighten validation.
 
 - `lokf adapt` keeps a schema's `default_range` on the schema's own slots.
   LinkML applied it to LOKF's too, so under `default_range: integer` a
-  concept's `title` had to be a number.
+  concept's `title` had to be a number. It warns where a `slot_usage` with
+  an `any_of` and no `range` is narrowed by the range it writes.
 
 ## [0.13.0] — 2026-12-24
 

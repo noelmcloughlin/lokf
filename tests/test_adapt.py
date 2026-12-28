@@ -213,6 +213,25 @@ def test_a_default_range_stays_on_the_schemas_own_slots(tmp_path):
     assert view.induced_slot("level", "Reading").range == "integer"
 
 
+def test_a_written_default_range_that_narrows_a_slot_usage_is_warned_of(tmp_path):
+    """LinkML lets an any_of stand in for a default range, and asks for both of a written one."""
+    text = (
+        "id: https://ex.org/m\nname: m\ndefault_prefix: m\ndefault_range: integer\nimports: [linkml:types]\n"
+        "prefixes: {m: https://ex.org/m/, linkml: https://w3id.org/linkml/}\n"
+        "classes:\n  probe: {slots: [code, level], slot_usage: {level: {any_of: [{range: string}, {range: float}]}}}\n"
+        "  gauge: {slots: [code, level], slot_usage: {level: {required: true}}}\n"
+        "slots: {code: {identifier: true}, level: }\n"
+    )
+    _, report = A.adapt(_folds_schema(tmp_path, text))
+    assert report.warnings == [
+        "class Probe gives slot level ranges in slot_usage with no `range`, and the slot now has the schema's "
+        "default range, integer, so LinkML asks for both; give that slot_usage a `range` in the source schema, "
+        "such as a class whose class_uri is linkml:Any"
+    ]
+    _, report = A.adapt(_folds_schema(tmp_path, text.replace("{any_of:", "{range: string, any_of:")))
+    assert report.warnings == []
+
+
 @pytest.mark.parametrize("line", ["", "default_range: string\n"])
 def test_a_default_range_that_is_lokfs_is_left_as_it_is(tmp_path, line):
     schema, _ = A.adapt(_folds_schema(tmp_path, line + _FOLDS))
