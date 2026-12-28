@@ -13,6 +13,12 @@ with the 0.x caveat that a minor release may tighten validation.
 
 ## [Unreleased]
 
+### Fixed
+
+- `lokf adapt` follows a rename into every field that LinkML reads as a
+  reference, such as `range_expression`, `in_subset` on an enum and
+  `string_serialization`. A field it missed kept the old name, which is LOKF's.
+
 ## [0.13.0] — 2026-12-24
 
 ### Added

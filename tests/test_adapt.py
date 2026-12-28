@@ -144,6 +144,73 @@ def test_rename_shared_keeps_iris_and_follows_every_reference():
     assert classes["entity"]["slots"] == ["id", "type", "vocab_name", "vocab_description", "category", "has attribute"]
 
 
+def test_a_rename_reaches_every_field_that_names_an_element():
+    """One reference of each kind, in fields that sit at different depths."""
+    schema = yaml.safe_load("""
+      default_prefix: c
+      subsets: {core: {}}
+      classes:
+        Item: {slots: [name, label], unique_keys: {main: {unique_key_slots: [name]}}, extra_slots: {allowed: false}}
+        Person: {name: Person, slots: [name]}
+        Holder:
+          attributes:
+            owner: {range_expression: {any_of: [{is_a: Person}]}}
+            status: {name: status, bindings: [{range: Status}], enum_range: {inherits: [Status]}}
+          rules: [{preconditions: {slot_conditions: {name: {has_member: {range: Person}}}}}]
+      slots:
+        name: {in_subset: [core], path_rule: {traverse: name}}
+        label: {string_serialization: "{name} ({other})", equals_expression: "{name}"}
+      enums:
+        Status: {in_subset: [core], permissible_values: {live: {in_subset: core}}}
+        Wider: {inherits: [Status], include: [{inherits: [Status]}]}
+      types:
+        Hex: {typeof: string}
+        Digest: {typeof: string, union_of: [Hex]}
+    """)
+    A.rewrite_refs(schema, A.Renames(
+        elements={"Person": "CPerson", "Status": "CStatus", "Hex": "c_Hex"},
+        slots={"name": "c_name", "status": "c_status"}, subsets={"core": "c_core"},
+    ))
+    assert schema == yaml.safe_load("""
+      default_prefix: c
+      subsets: {c_core: {}}
+      classes:
+        Item: {slots: [c_name, label], unique_keys: {main: {unique_key_slots: [c_name]}}, extra_slots: {allowed: false}}
+        CPerson: {name: CPerson, slots: [c_name]}
+        Holder:
+          attributes:
+            owner: {range_expression: {any_of: [{is_a: CPerson}]}}
+            c_status: {name: c_status, bindings: [{range: CStatus}], enum_range: {inherits: [CStatus]}}
+          rules: [{preconditions: {slot_conditions: {c_name: {has_member: {range: CPerson}}}}}]
+      slots:
+        c_name: {in_subset: [c_core], path_rule: {traverse: c_name}}
+        label: {string_serialization: "{c_name} ({other})", equals_expression: "{c_name}"}
+      enums:
+        CStatus: {in_subset: [c_core], permissible_values: {live: {in_subset: c_core}}}
+        Wider: {inherits: [CStatus], include: [{inherits: [CStatus]}]}
+      types:
+        c_Hex: {typeof: string}
+        Digest: {typeof: string, union_of: [c_Hex]}
+    """)
+
+
+def test_the_fields_a_rename_follows_come_from_linkmls_types():
+    """If LinkML declares its fields in another way, reading them would find
+    nothing and a rename would stop following references without an error."""
+    from linkml_runtime.linkml_model import meta
+
+    names = {cls: {k: f.names for k, f in A._fields(cls).items() if f.names} for cls in (
+        meta.ClassDefinition, meta.SlotDefinition, meta.EnumDefinition, meta.TypeDefinition)}
+    assert names[meta.ClassDefinition].items() >= {
+        "is_a": "elements", "mixins": "elements", "slots": "slots", "slot_usage": "slots", "in_subset": "subsets"}.items()
+    assert names[meta.SlotDefinition].items() >= {"is_a": "slots", "range": "elements", "domain": "elements"}.items()
+    assert names[meta.EnumDefinition].items() >= {"is_a": "elements", "inherits": "elements"}.items()
+    assert names[meta.TypeDefinition].items() >= {"typeof": "elements", "union_of": "elements"}.items()
+    slot = A._fields(meta.SlotDefinition)
+    assert slot["any_of"] == A._Field(None, meta.AnonymousSlotExpression, False)
+    assert A._fields(meta.ClassDefinition)["attributes"] == A._Field("slots", meta.SlotDefinition, True)
+
+
 def test_find_roots_picks_the_rootless_class_with_an_identifier():
     schema = _folded()
     A.drop_twins(schema)

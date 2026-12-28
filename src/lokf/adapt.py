@@ -30,9 +30,12 @@ core install already has, verifies the result beside ``lokf.yaml``.
 from __future__ import annotations
 
 import pathlib
+import re
+import typing
 from copy import deepcopy
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, is_dataclass
+from functools import lru_cache
 
 import yaml
 from curies import Converter, Record
@@ -43,19 +46,10 @@ from lokf.schema import load_schema, schema_path
 _SECTIONS = ("classes", "slots", "enums", "types", "subsets")
 _RDF_TYPE = {"rdf:type", "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"}
 
-# Which metamodel fields name a class, a slot or another element. Enumerated
-# from linkml_runtime.linkml_model.meta (ClassDefinition / SlotDefinition
-# field types), so a rename follows every reference LinkML itself reads.
-_CLASS_REFS_ON_CLASS = ("is_a", "mixins", "apply_to", "union_of", "disjoint_with")
+# Text in which LinkML reads a slot's name between braces.
+_SLOTS_IN_TEXT = ("string_serialization", "equals_expression")
+_BRACED = re.compile(r"\{([^{}]+)\}")
 _SLOT_REFS_ON_CLASS = ("slots", "defining_slots")
-_SLOT_MAPS_ON_CLASS = ("slot_usage", "attributes", "slot_conditions")
-_ELEMENT_REFS_ON_SLOT = ("range", "domain", "domain_of")
-_SLOT_REFS_ON_SLOT = (
-    "is_a", "mixins", "apply_to", "subproperty_of", "inverse", "transitive_form_of",
-    "reflexive_transitive_form_of", "slot_group", "disjoint_with", "union_of",
-)
-_EXPRESSIONS = ("any_of", "all_of", "exactly_one_of", "none_of")
-_CONDITIONS = ("preconditions", "postconditions", "elseconditions")
 # What a slot_usage may still say about a slot LOKF now serves (id, type, a fold).
 _USAGE_KEEP = (
     "required", "recommended", "description", "comments", "notes", "examples",
@@ -314,74 +308,73 @@ def _map(value, mapping: dict[str, str]):
     return value
 
 
-def _rewrite_slot_expr(expr: dict, r: Renames) -> None:
-    for key in _ELEMENT_REFS_ON_SLOT:
-        if key in expr:
-            expr[key] = _map(expr[key], r.elements)
-    for key in _SLOT_REFS_ON_SLOT:
-        if key in expr:
-            expr[key] = _map(expr[key], r.slots)
-    if "in_subset" in expr:
-        expr["in_subset"] = _map(expr["in_subset"], r.subsets)
-    for key in _EXPRESSIONS:
-        for sub in expr.get(key) or []:
-            if isinstance(sub, dict):
-                _rewrite_slot_expr(sub, r)
+@dataclass(frozen=True)
+class _Field:
+    """What a metamodel field holds that a rename must follow."""
+
+    names: str | None  # the kind of name it holds: a field of Renames
+    holds: type | None  # the metamodel class of the definitions inside it
+    keyed: bool  # those definitions sit in a mapping, by name
 
 
-def _rewrite_class_expr(cls: dict, r: Renames) -> None:
-    for key in _CLASS_REFS_ON_CLASS:
-        if key in cls:
-            cls[key] = _map(cls[key], r.elements)
-    for key in _SLOT_REFS_ON_CLASS:
-        if key in cls:
-            cls[key] = _map(cls[key], r.slots)
-    if "in_subset" in cls:
-        cls["in_subset"] = _map(cls["in_subset"], r.subsets)
-    for key in _SLOT_MAPS_ON_CLASS:
-        if isinstance(cls.get(key), dict):
-            cls[key] = {r.slots.get(n, n): v for n, v in cls[key].items()}
-            for v in cls[key].values():
-                if isinstance(v, dict):
-                    _rewrite_slot_expr(v, r)
-    for key in _EXPRESSIONS:
-        for sub in cls.get(key) or []:
-            if isinstance(sub, dict):
-                _rewrite_class_expr(sub, r)
-    for rule in cls.get("rules") or []:
-        for part in _CONDITIONS:
-            if isinstance(rule.get(part), dict):
-                _rewrite_class_expr(rule[part], r)
-    for rule in cls.get("classification_rules") or []:
-        if isinstance(rule, dict):
-            _rewrite_class_expr(rule, r)
-    for uk in (cls.get("unique_keys") or {}).values():
-        if isinstance(uk, dict) and "unique_key_slots" in uk:
-            uk["unique_key_slots"] = _map(uk["unique_key_slots"], r.slots)
+@lru_cache(maxsize=None)
+def _fields(cls: type) -> dict[str, _Field]:
+    """The fields of the metamodel class *cls* that name an element, or hold a
+    definition that may. They are read from the types that LinkML declares, so
+    a rename follows every reference the installed LinkML reads."""
+    from linkml_runtime.linkml_model import meta
+
+    kinds = {
+        meta.SlotDefinitionName: "slots", meta.SubsetDefinitionName: "subsets",
+        meta.ClassDefinitionName: "elements", meta.EnumDefinitionName: "elements",
+        meta.TypeDefinitionName: "elements", meta.DefinitionName: "elements", meta.ElementName: "elements",
+    }
+
+    def parts(hint):
+        yield hint
+        for arg in typing.get_args(hint):
+            yield from parts(arg)
+
+    out = {}
+    for name, hint in typing.get_type_hints(cls, vars(meta)).items():
+        found = list(parts(hint))
+        names = next((kinds[p] for p in found if isinstance(p, type) and p in kinds), None)
+        holds = next((p for p in found if is_dataclass(p)), None)
+        if names or holds:
+            out[name] = _Field(names, holds, any(typing.get_origin(p) is dict for p in found))
+    return out
+
+
+def _follow(node: dict, cls: type, r: Renames) -> None:
+    """Apply *r* to every reference in *node*, a definition of the metamodel
+    class *cls*, and in the definitions it holds."""
+    for key, value in node.items():
+        if key in _SLOTS_IN_TEXT and isinstance(value, str):
+            node[key] = _BRACED.sub(lambda m: "{" + r.slots.get(m[1], m[1]) + "}", value)
+        what = _fields(cls).get(key)
+        if what is None or value is None:
+            continue
+        names = getattr(r, what.names) if what.names else {}
+        if what.holds is None:
+            node[key] = _map(value, names)
+            continue
+        if what.keyed and isinstance(value, dict):
+            value = node[key] = {names.get(n, n): v for n, v in value.items()}
+            inside = value.values()
+        else:
+            inside = value if isinstance(value, list) else [value]
+        for definition in inside:
+            if isinstance(definition, dict):
+                _follow(definition, what.holds, r)
 
 
 def rewrite_refs(schema: dict, r: Renames) -> None:
     """Follow *r* through every reference in *schema*, definitions included:
     the keys of each section are renamed too."""
-    if not r:
-        return
-    for section, mapping in (
-        ("classes", r.elements), ("enums", r.elements), ("types", r.elements),
-        ("slots", r.slots), ("subsets", r.subsets),
-    ):
-        if isinstance(schema.get(section), dict):
-            schema[section] = {mapping.get(n, n): v for n, v in schema[section].items()}
-    for cls in (schema.get("classes") or {}).values():
-        if isinstance(cls, dict):
-            _rewrite_class_expr(cls, r)
-    for slot in (schema.get("slots") or {}).values():
-        if isinstance(slot, dict):
-            _rewrite_slot_expr(slot, r)
-    for typ in (schema.get("types") or {}).values():
-        if isinstance(typ, dict) and "typeof" in typ:
-            typ["typeof"] = _map(typ["typeof"], r.elements)
-    if "default_range" in schema:
-        schema["default_range"] = _map(schema["default_range"], r.elements)
+    from linkml_runtime.linkml_model.meta import SchemaDefinition
+
+    if r:
+        _follow(schema, SchemaDefinition, r)
 
 
 def drop_twins(schema: dict) -> tuple[dict[str, str], list[str]]:
@@ -447,6 +440,8 @@ def _point_at_lokf(schema: dict, served: dict[str, str], keep: tuple[str, ...] =
     """What referenced one of the schema's slots in *served* now references LOKF's,
     which the copy gets through its `lokf` import. A slot_usage on it keeps
     only the keys in *keep*, never one that would reshape LOKF's slot."""
+    from linkml_runtime.linkml_model.meta import SlotDefinition
+
     for cls in (schema.get("classes") or {}).values():
         for name, usage in list((cls.get("slot_usage") or {}).items()):
             if name in served and isinstance(usage, dict):
@@ -462,7 +457,7 @@ def _point_at_lokf(schema: dict, served: dict[str, str], keep: tuple[str, ...] =
     for cls, grouped in combined:
         if grouped:
             for usage in grouped.values():
-                _rewrite_slot_expr(usage, Renames(slots=dict(served)))
+                _follow(usage, SlotDefinition, Renames(slots=dict(served)))
             cls["slot_usage"] = grouped
     for cls in (schema.get("classes") or {}).values():
         for key in _SLOT_REFS_ON_CLASS:
