@@ -635,6 +635,10 @@ def adapt(
         help="Write nothing; exit 1 unless --output already holds exactly this copy "
         "and it verifies beside lokf.yaml. For CI, when either schema moves.",
     ),
+    traceback: bool = typer.Option(
+        False, "--traceback",
+        help="Show Python's traceback when adapt cannot read the schema, to put in a bug report.",
+    ),
 ) -> None:
     """Copy a published LinkML schema into a LOKF domain vocabulary beside lokf.yaml."""
     from lokf import adapt as adapter
@@ -677,7 +681,10 @@ def adapt(
         _err(str(exc))
         raise typer.Exit(1)
     except Exception as exc:  # a schema in a form adapt does not read; name it, with no traceback
+        if traceback:
+            raise
         _err(f"cannot adapt {vocab.name}: {type(exc).__name__}: {exc}")
+        _err("  pass --traceback for the detail that a bug report needs")
         raise typer.Exit(1)
     text = adapter.dump(schema, adapter.header(report))
     typer.echo(f"{report.source} -> {out}")

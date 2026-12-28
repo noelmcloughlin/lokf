@@ -845,6 +845,24 @@ def test_cli_says_that_a_copy_is_not_a_schema_to_adapt(tmp_path):
     assert result.exit_code == 1
     assert "copy.yaml imports lokf, so it is a domain vocabulary already" in result.output
     assert not (tmp_path / "again.yaml").exists()
+    # The import may be written with its suffix.
+    out.write_text(out.read_text(encoding="utf-8").replace("- lokf\n", "- lokf.yaml\n"), encoding="utf-8")
+    result = runner.invoke(app, ["adapt", str(out), "-o", str(tmp_path / "again.yaml")])
+    assert "copy.yaml imports lokf, so it is a domain vocabulary already" in result.output
+
+
+def test_cli_reports_a_fault_of_its_own_in_a_line_and_shows_the_traceback_on_request(tmp_path, monkeypatch):
+    def fault(*args, **kwargs):
+        raise TypeError("unhashable type: 'dict'")
+
+    monkeypatch.setattr(A, "adapt", fault)
+    args = ["adapt", str(SCHEMA), "-o", str(tmp_path / "copy.yaml")]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 1
+    assert "cannot adapt schema-with-root.yaml: TypeError: unhashable type: 'dict'" in result.output
+    assert "pass --traceback" in result.output
+    result = runner.invoke(app, [*args, "--traceback"])
+    assert isinstance(result.exception, TypeError)
 
 
 def test_cli_reports_a_form_it_does_not_read_with_no_traceback(tmp_path):

@@ -23,7 +23,8 @@ with the 0.x caveat that a minor release may tighten validation.
 - `lokf adapt` reads the short forms of YAML that LinkML reads, an import
   whose name holds a dot, and LinkML's types under any prefix or as an IRI.
   It leaves out a `slot_usage` for a slot the schema does not define, refuses
-  a copy as its input, and prints one line where it printed a traceback.
+  a copy as its input, and prints one line where it printed a traceback;
+  `--traceback` shows it.
 
 ## [0.13.0] — 2026-12-24
 

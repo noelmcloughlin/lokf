@@ -265,7 +265,7 @@ def fold_imports(vocab: pathlib.Path) -> tuple[dict, list[str]]:
             if module is not None:
                 modules.append(module)
                 continue
-            if pathlib.PurePath(name).name == "lokf":
+            if pathlib.PurePath(name).name.removesuffix(".yaml") == "lokf":
                 raise ValueError(f"{vocab.name} imports lokf, so it is a domain vocabulary already; "
                                  "adapt the schema it was copied from")
             # Add the suffix, and never replace one: a module may be `core.v1`.

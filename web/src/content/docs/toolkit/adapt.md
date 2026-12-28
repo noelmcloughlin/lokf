@@ -49,6 +49,7 @@ record them for anyone who opens the file.
 | `--keep S` | Leave slot `S`, or attribute `Class.attr`, out of the fold by IRI; repeatable. It is renamed or kept as it would be without the mapping, and the copy's notes record it. |
 | `--dry-run` | Print the report and verify the copy; write nothing. |
 | `--check` | Write nothing; exit 1 unless `--output` already holds exactly this copy and it verifies. |
+| `--traceback` | Show Python's traceback when adapt cannot read the schema, in place of the one line it prints. For a bug report. |
 
 ## Combining schemas
 
