@@ -23,7 +23,7 @@ the result needs `lokf[build]`, as `--schema` always does.
 
 | Move | What | Why |
 |---|---|---|
-| fold imports | The schema's own imports are merged into the one file; the copy imports `linkml:types` and `lokf`. | Imports resolve beside the file that names them; the copy must stand alone. |
+| fold imports | The schema's own imports are merged into the one file; the copy imports `linkml:types`, any other LinkML module the schema names, and `lokf`. | Imports resolve beside the file that names them; the copy must stand alone. |
 | drop for LOKF's | The schema's identifier slot and its `rdf:type` slot are deleted; what listed them now lists LOKF's `id` and `type`. | A class carries one identifier and one type designator, and LOKF's are those. |
 | detach, demote | A slot that inherited from a dropped one loses its `is_a`; every other `designates_type` is stripped. | Biolink's `category: is_a: type` would otherwise inherit LOKF's designator; `type` is the one. |
 | rename, IRIs kept | Every name `lokf.yaml` also defines, in any section, is renamed (`name` → `biolink_name`, `agent` → `BiolinkAgent`) with its `slot_uri`/`class_uri` pinned and the old name in `aliases`. | The name is local to the file; the IRI carries the meaning. A type and a slot called `unit` is an overlap LinkML warns about. |
@@ -87,6 +87,9 @@ and projects `examples/biolink/`.
 
 ## Limits
 
+- A `slot_usage` entry for a slot the schema does not define is left out, with
+  a warning. LinkML ignores such an entry, and a name in another spelling
+  (`related to` for `related_to`) is one.
 - A slot ranged over `uriorcurie` projects as an `xsd:anyURI` literal, a
   class-ranged one as an IRI; that is the schema's choice, kept.
 - An unranged slot takes the schema's `default_range`, usually `string`,

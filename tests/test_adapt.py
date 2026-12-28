@@ -66,6 +66,71 @@ def test_fold_imports_pins_iris_from_a_differently_prefixed_import(tmp_path):
     assert schema["prefixes"] == {"other": "https://ex.org/other/", "top": "https://ex.org/top/"}
 
 
+def test_fold_imports_adds_the_suffix_to_a_module_name_with_a_dot(tmp_path):
+    (tmp_path / "core.v1.yaml").write_text("name: core\nslots:\n  tag: {}\n", encoding="utf-8")
+    (tmp_path / "top.yaml").write_text("name: top\nimports: [core.v1]\n", encoding="utf-8")
+    schema, folded = A.fold_imports(tmp_path / "top.yaml")
+    assert folded == ["core.v1"]
+    assert "tag" in schema["slots"]
+
+
+@pytest.mark.parametrize("imports", [
+    "linkml:types", "[https://w3id.org/linkml/types]", "[meta:types]", "['linkml:types']",
+])
+def test_fold_imports_knows_linkmls_types_under_any_name(tmp_path, imports):
+    (tmp_path / "top.yaml").write_text(
+        f"name: top\nprefixes: {{meta: https://w3id.org/linkml/}}\nimports: {imports}\n", encoding="utf-8")
+    schema, folded = A.fold_imports(tmp_path / "top.yaml")
+    assert folded == []
+    assert schema["imports"] == ["linkml:types", "lokf"]
+
+
+def test_fold_imports_keeps_a_linkml_module_that_an_import_names(tmp_path):
+    (tmp_path / "part.yaml").write_text("name: part\nimports: [linkml:types, linkml:units]\n", encoding="utf-8")
+    (tmp_path / "top.yaml").write_text("name: top\nimports: [part]\n", encoding="utf-8")
+    assert A.fold_imports(tmp_path / "top.yaml")[0]["imports"] == ["linkml:types", "linkml:units", "lokf"]
+
+
+def test_the_short_forms_of_yaml_read_as_linkml_reads_them(tmp_path):
+    """The schema in LinkML's short forms gives the copy the long form gives."""
+    from linkml_runtime.linkml_model.meta import SchemaDefinition
+
+    head = "id: https://ex.org/s\nname: s\ndefault_prefix: s\n"
+    short = yaml.safe_load(head + (
+        "imports: linkml:types\nprefixes: [{prefix_prefix: s, prefix_reference: https://ex.org/s/}]\n"
+        "classes:\n  - {name: Thing, slots: code, attributes: [{name: size, range: integer}, colour]}\n"
+        "  - {name: Narrow, is_a: Thing, mixins: Tagged, slot_usage: {size: big}}\n  - Tagged: {mixin: true}\n"
+        "slots: [{name: code, identifier: true}]\n"
+    ))
+    long = yaml.safe_load(head + (
+        "imports: [linkml:types]\nprefixes: {s: {prefix_reference: https://ex.org/s/}}\n"
+        "classes:\n  Thing: {slots: [code], attributes: {size: {range: integer}, colour: }}\n"
+        "  Narrow: {is_a: Thing, mixins: [Tagged], slot_usage: {size: {id_prefixes: big}}}\n  Tagged: {mixin: true}\n"
+        "slots: {code: {identifier: true}}\n"
+    ))
+    assert SchemaDefinition(**short) == SchemaDefinition(**long)  # LinkML reads both as one schema
+    source = tmp_path / "s.yaml"
+    source.write_text(yaml.safe_dump(short, sort_keys=False), encoding="utf-8")
+    assert A._read(source) == long
+
+
+def test_a_slot_usage_for_no_slot_is_left_out_and_reported(tmp_path):
+    """LinkML ignores the entry. Beside lokf.yaml, `title` would be LOKF's."""
+    source = _folds_schema(tmp_path, (
+        "id: https://ex.org/u\nname: u\ndefault_prefix: u\nimports: [linkml:types]\n"
+        "prefixes: {u: https://ex.org/u/, linkml: https://w3id.org/linkml/}\n"
+        "classes:\n  thing: {slots: [code, related_to], slot_usage: {related to: {required: true}, title: {range: integer}}}\n"
+        "slots: {code: {identifier: true}, related_to: {}}\n"
+    ))
+    schema, report = A.adapt(source)
+    assert "slot_usage" not in schema["classes"]["Thing"]
+    assert report.left_out == [
+        "class thing has a slot_usage for related to, which the schema does not define (it has related_to); the copy leaves it out",
+        "class thing has a slot_usage for title, which the schema does not define; the copy leaves it out",
+    ]
+    assert f"warning: {report.left_out[0]}" in report.lines()
+
+
 def test_shared_names_compares_as_linkml_normalises():
     shared = A.shared_names(_folded(), load_schema(LOKF))
     assert shared["classes"] == ["dataset"]  # LOKF's Dataset
@@ -207,8 +272,8 @@ def test_the_fields_a_rename_follows_come_from_linkmls_types():
     assert names[meta.EnumDefinition].items() >= {"is_a": "elements", "inherits": "elements"}.items()
     assert names[meta.TypeDefinition].items() >= {"typeof": "elements", "union_of": "elements"}.items()
     slot = A._fields(meta.SlotDefinition)
-    assert slot["any_of"] == A._Field(None, meta.AnonymousSlotExpression, False)
-    assert A._fields(meta.ClassDefinition)["attributes"] == A._Field("slots", meta.SlotDefinition, True)
+    assert slot["any_of"] == A._Field(None, meta.AnonymousSlotExpression, False, True)
+    assert A._fields(meta.ClassDefinition)["attributes"] == A._Field("slots", meta.SlotDefinition, True, True)
 
 
 def test_a_rename_stops_when_linkmls_types_cannot_be_read(monkeypatch):
@@ -771,6 +836,24 @@ def test_cli_reports_a_malformed_schema(tmp_path):
     result = runner.invoke(app, ["adapt", str(source), "-o", str(tmp_path / "x.yaml")])
     assert result.exit_code == 1
     assert "not a LinkML schema" in result.output
+
+
+def test_cli_says_that_a_copy_is_not_a_schema_to_adapt(tmp_path):
+    out = tmp_path / "copy.yaml"
+    assert runner.invoke(app, ["adapt", str(SCHEMA), "-o", str(out)]).exit_code == 0
+    result = runner.invoke(app, ["adapt", str(out), "-o", str(tmp_path / "again.yaml")])
+    assert result.exit_code == 1
+    assert "copy.yaml imports lokf, so it is a domain vocabulary already" in result.output
+    assert not (tmp_path / "again.yaml").exists()
+
+
+def test_cli_reports_a_form_it_does_not_read_with_no_traceback(tmp_path):
+    source = tmp_path / "odd.yaml"
+    source.write_text("name: odd\nclasses:\n  Thing: {rules: 7, slots: {a: b}}\nslots: {a: {is_a: [b]}}\n", encoding="utf-8")
+    result = runner.invoke(app, ["adapt", str(source)])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "odd.yaml" in result.output
 
 
 def test_cli_check_passes_a_fresh_copy_and_fails_a_stale_or_missing_one(tmp_path):

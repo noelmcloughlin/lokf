@@ -676,6 +676,9 @@ def adapt(
     except (FileNotFoundError, ValueError, yaml.YAMLError) as exc:
         _err(str(exc))
         raise typer.Exit(1)
+    except Exception as exc:  # a schema in a form adapt does not read; name it, with no traceback
+        _err(f"cannot adapt {vocab.name}: {type(exc).__name__}: {exc}")
+        raise typer.Exit(1)
     text = adapter.dump(schema, adapter.header(report))
     typer.echo(f"{report.source} -> {out}")
     for line in report.lines():

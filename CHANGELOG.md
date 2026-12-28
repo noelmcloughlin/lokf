@@ -20,6 +20,10 @@ with the 0.x caveat that a minor release may tighten validation.
   `string_serialization`. A field it missed kept the old name, which is LOKF's.
   The `name` that a definition states follows too: LinkML refused a copy in
   which it differed from the definition's key.
+- `lokf adapt` reads the short forms of YAML that LinkML reads, an import
+  whose name holds a dot, and LinkML's types under any prefix or as an IRI.
+  It leaves out a `slot_usage` for a slot the schema does not define, refuses
+  a copy as its input, and prints one line where it printed a traceback.
 
 ## [0.13.0] — 2026-12-24
 

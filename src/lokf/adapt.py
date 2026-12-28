@@ -6,7 +6,8 @@ name with ``lokf.yaml``. Its concepts must also descend from ``Concept`` to
 join the bundle's concept union. :func:`adapt` makes that copy from the
 schema as published, in seven mechanical moves:
 
-1. fold the schema's own imports into one file, so the copy stands alone;
+1. fold the schema's own imports into one file, so the copy stands alone,
+   and write out the short forms of YAML that LinkML also reads;
 2. drop the two slots that cannot coexist with LOKF's, an identifier (LOKF's
    ``id`` is the subject) and an ``rdf:type`` slot (LOKF's ``type`` designates
    the class), and point what referenced them at LOKF's;
@@ -34,7 +35,7 @@ import re
 import typing
 from copy import deepcopy
 import tempfile
-from dataclasses import dataclass, field, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass
 from functools import lru_cache
 
 import yaml
@@ -121,6 +122,7 @@ class Report:
     tree_roots: list[str] = field(default_factory=list)
     collided: dict[str, str] = field(default_factory=dict)
     canonical: dict[str, str] = field(default_factory=dict)
+    left_out: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
 
@@ -141,25 +143,89 @@ class Report:
             f"one canonical form:      {pairs(self.collided)}",
             f"canonical names:         {len(self.canonical)}",
         ]
-        out.extend(f"warning: {w}" for w in self.warnings)
+        out.extend(f"warning: {w}" for w in (*self.left_out, *self.warnings))
         out.extend(f"problem: {p}" for p in self.problems)
         return out
 
 
 # --- 1. fold imports ---------------------------------------------------------
 
-def _follows(name: str) -> bool:
-    return not name.startswith("linkml:")
+_LINKML = "https://w3id.org/linkml/"
+
+
+def _linkml_module(name: str, prefixes: dict) -> str | None:
+    """The module of LinkML's own that an import names, such as ``types``, or
+    ``None``. A schema may write it as ``linkml:types``, under another prefix
+    for the same namespace, or as the full IRI."""
+    iri = _expand(name, {"linkml": _LINKML, **prefixes})
+    return iri[len(_LINKML):].removesuffix(".yaml") if iri.startswith(_LINKML) else None
+
+
+def _linkml_imports(schema: dict) -> list[str]:
+    """The imports of a folded *schema* that are LinkML's own, types first."""
+    return [i for i in schema.get("imports") or [] if i.startswith("linkml:")] or ["linkml:types"]
+
+
+def _long_form(node: dict, cls: type) -> None:
+    """Write out the short forms in *node*, a definition of the metamodel class
+    *cls*, as LinkML reads them: a list of definitions is a mapping by name, a
+    bare value is the first field after the name, and one name is a list of one."""
+    for key, what in _fields(cls).items():
+        value = node.get(key)
+        if value is None:
+            continue
+        if what.holds is None:
+            if what.many and isinstance(value, str):
+                node[key] = [value]
+            continue
+        if what.keyed and (what.names or key in ("prefixes", "settings")):
+            name, first = (f.name for f in fields(what.holds)[:2])
+            if not isinstance(value, dict):
+                named: dict = {}
+                for entry in value if isinstance(value, list) else [value]:
+                    if isinstance(entry, dict) and name in entry:
+                        named[entry[name]] = {k: v for k, v in entry.items() if k != name}
+                    elif isinstance(entry, dict) and len(entry) == 1:
+                        named.update(entry)
+                    elif isinstance(entry, str):
+                        named[entry] = None
+                    else:
+                        raise ValueError(f"an entry of {key} has no {name}: {entry!r}")
+                value = node[key] = named
+            if what.names:
+                for n, v in value.items():
+                    if v is not None and not isinstance(v, dict):
+                        value[n] = {first: v}
+            inside = value.values()
+        else:
+            inside = value if isinstance(value, list) else [value]
+        for definition in inside:
+            if isinstance(definition, dict):
+                _long_form(definition, what.holds)
+
+
+def _read(path: pathlib.Path) -> dict:
+    """The schema at *path*, in the long form the moves below work on."""
+    from linkml_runtime.linkml_model.meta import SchemaDefinition
+
+    schema = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(schema, dict):
+        raise ValueError(f"{path.name} is not a LinkML schema (a YAML mapping)")
+    _long_form(schema, SchemaDefinition)
+    if isinstance(schema.get("imports"), str):
+        schema["imports"] = [schema["imports"]]
+    return schema
 
 
 def fold_imports(vocab: pathlib.Path) -> tuple[dict, list[str]]:
     """The published schema with every schema it imports (transitively, except
-    ``linkml:`` ones) merged into it. The importing schema's definitions win
+    LinkML's own) merged into it. The importing schema's definitions win
     on a shared name, as they do for LinkML. Returns the dict and the imports
-    folded. An import is a sibling ``<name>.yaml``, as LinkML resolves it."""
-    root = yaml.safe_load(vocab.read_text(encoding="utf-8"))
-    if not isinstance(root, dict):
-        raise ValueError(f"{vocab.name} is not a LinkML schema (a YAML mapping)")
+    folded. An import is a sibling ``<name>.yaml``, as LinkML resolves it. The
+    copy imports each of LinkML's own modules that the schema or one of its
+    imports names."""
+    root = _read(vocab)
+    modules = ["types"]
     folded: list[str] = []
     seen = {vocab.resolve()}
     root_base = _default_curie_base(root)
@@ -195,17 +261,21 @@ def fold_imports(vocab: pathlib.Path) -> tuple[dict, list[str]]:
         resolves them."""
         acc: dict = {}
         for name in schema.get("imports") or []:
-            if not _follows(name):
+            module = _linkml_module(name, schema.get("prefixes") or {})
+            if module is not None:
+                modules.append(module)
                 continue
-            path = (here / name).with_suffix(".yaml") if not name.endswith(".yaml") else here / name
-            path = path.resolve()
+            if pathlib.PurePath(name).name == "lokf":
+                raise ValueError(f"{vocab.name} imports lokf, so it is a domain vocabulary already; "
+                                 "adapt the schema it was copied from")
+            # Add the suffix, and never replace one: a module may be `core.v1`.
+            path = (here / (name if name.endswith(".yaml") else f"{name}.yaml")).resolve()
             if not path.exists():
                 raise FileNotFoundError(f"{vocab.name} imports {name!r}, but {path} does not exist")
             if path in seen:
                 continue
             seen.add(path)
-            part = yaml.safe_load(path.read_text(encoding="utf-8"))
-            for section, defs in folded_view(part, path.parent).items():
+            for section, defs in folded_view(_read(path), path.parent).items():
                 merge(acc, section, defs)
             folded.append(name)
         pin_iris(schema)
@@ -216,11 +286,33 @@ def fold_imports(vocab: pathlib.Path) -> tuple[dict, list[str]]:
 
     for section, defs in folded_view(root, vocab.parent).items():
         root[section] = defs
-    root["imports"] = [i for i in root.get("imports") or [] if not _follows(i)]
-    if "linkml:types" not in root["imports"]:
-        root["imports"].insert(0, "linkml:types")
-    root["imports"].append("lokf")
+    root["imports"] = [*(f"linkml:{m}" for m in dict.fromkeys(modules)), "lokf"]
     return root, folded
+
+
+def drop_idle_usage(schema: dict) -> list[str]:
+    """Delete each ``slot_usage`` entry for a slot the schema does not define,
+    and say which. LinkML accepts the entry and applies it to no slot. Beside
+    lokf.yaml it could name one of LOKF's and change that."""
+    from linkml_runtime.linkml_model import SchemaDefinition
+    from linkml_runtime.utils.schemaview import SchemaView
+
+    classes = schema.get("classes") or {}
+    known = {*(schema.get("slots") or {}), *(a for c in classes.values() for a in (c or {}).get("attributes") or {})}
+    if modules := _linkml_imports(schema)[1:]:  # linkml:types defines no slot
+        known |= set(SchemaView(SchemaDefinition(id="urn:lokf:adapt:probe", name="probe", imports=modules)).all_slots())
+    forms = {underscore(n): n for n in known}
+    said = []
+    for cname, cls in classes.items():
+        idle = [n for n in (cls or {}).get("slot_usage") or {} if n not in known]
+        for name in idle:
+            del cls["slot_usage"][name]
+            near = forms.get(underscore(name))
+            said.append(f"class {cname} has a slot_usage for {name}, which the schema does not define"
+                        + (f" (it has {near})" if near else "") + "; the copy leaves it out")
+        if idle and not cls["slot_usage"]:
+            del cls["slot_usage"]
+    return said
 
 
 # --- 2..7. the moves ----------------------------------------------------------
@@ -315,6 +407,7 @@ class _Field:
     names: str | None  # the kind of name it holds: a field of Renames
     holds: type | None  # the metamodel class of the definitions inside it
     keyed: bool  # those definitions sit in a mapping, by name
+    many: bool  # it may hold a list
 
 
 @lru_cache(maxsize=None)
@@ -343,9 +436,11 @@ def _fields(cls: type) -> dict[str, _Field]:
         names = next((kinds[p] for p in found if isinstance(p, type) and p in kinds), None)
         holds = next((p for p in found if is_dataclass(p)), None)
         if names or holds:
-            out[name] = _Field(names, holds, any(typing.get_origin(p) is dict for p in found))
+            origins = {typing.get_origin(p) for p in found}
+            out[name] = _Field(names, holds, dict in origins, list in origins)
     # A schema holds classes and a class lists slots. If that is not what was read,
-    # LinkML declares its fields in another way, and a rename would follow nothing.
+    # LinkML declares its fields in another way: a rename would follow nothing,
+    # and a short form of YAML would stay as it is.
     known = {meta.SchemaDefinition: ("classes", meta.ClassDefinition), meta.ClassDefinition: ("slots", None)}
     if cls in known:
         key, holds = known[cls]
@@ -632,7 +727,7 @@ def _fold_view(schema: dict, lokf: dict | None = None):
         data[section] = {**deepcopy(core.get(section) or {}), **(data.get(section) or {})}
     data.setdefault("id", "urn:lokf:adapt:probe")
     data.setdefault("name", "adapt_probe")
-    data["imports"] = ["linkml:types"]
+    data["imports"] = _linkml_imports(schema)
     return SchemaView(SchemaDefinition(**data))
 
 
@@ -1122,6 +1217,7 @@ def adapt(
     )
 
     prefix = prefix or schema.get("default_prefix") or vocab.stem
+    report.left_out = drop_idle_usage(schema)
     report.dropped, report.detached = drop_twins(schema)
     fold, report.kept, problems = find_folds(schema, lokf_dict, folds, keep, report.dropped, lokf_path.name)
     report.problems.extend(problems)
