@@ -322,6 +322,8 @@ def _fields(cls: type) -> dict[str, _Field]:
     """The fields of the metamodel class *cls* that name an element, or hold a
     definition that may. They are read from the types that LinkML declares, so
     a rename follows every reference the installed LinkML reads."""
+    from importlib.metadata import version
+
     from linkml_runtime.linkml_model import meta
 
     kinds = {
@@ -342,6 +344,15 @@ def _fields(cls: type) -> dict[str, _Field]:
         holds = next((p for p in found if is_dataclass(p)), None)
         if names or holds:
             out[name] = _Field(names, holds, any(typing.get_origin(p) is dict for p in found))
+    # A schema holds classes and a class lists slots. If that is not what was read,
+    # LinkML declares its fields in another way, and a rename would follow nothing.
+    known = {meta.SchemaDefinition: ("classes", meta.ClassDefinition), meta.ClassDefinition: ("slots", None)}
+    if cls in known:
+        key, holds = known[cls]
+        if key not in out or out[key].holds is not holds or not out[key].names:
+            raise RuntimeError(
+                f"linkml-runtime {version('linkml-runtime')} declares its fields in a way that lokf adapt does not "
+                "read, so a rename would miss references; please report this to lokf")
     return out
 
 

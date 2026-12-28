@@ -211,6 +211,40 @@ def test_the_fields_a_rename_follows_come_from_linkmls_types():
     assert A._fields(meta.ClassDefinition)["attributes"] == A._Field("slots", meta.SlotDefinition, True)
 
 
+def test_a_rename_stops_when_linkmls_types_cannot_be_read(monkeypatch):
+    """The test above guards the pinned LinkML; a user may have a newer one."""
+    import typing
+
+    monkeypatch.setattr(typing, "get_type_hints", lambda *a, **kw: {})
+    A._fields.cache_clear()
+    try:
+        with pytest.raises(RuntimeError, match="declares its fields in a way that lokf adapt does not read"):
+            A.rewrite_refs({"classes": {"a": {}}}, A.Renames(elements={"a": "b"}))
+    finally:
+        A._fields.cache_clear()
+
+
+def test_a_rename_follows_the_name_a_definition_states(tmp_path):
+    """LinkML refuses a definition whose ``name`` differs from its key."""
+    source = tmp_path / "n.yaml"
+    source.write_text(
+        "id: https://ex.org/n\nname: n\ndefault_prefix: n\nimports: [linkml:types]\n"
+        "prefixes: {n: https://ex.org/n/, linkml: https://w3id.org/linkml/}\n"
+        "classes:\n  named thing: {name: named thing, slots: [code, status, full name]}\n"
+        "  other: {slots: [code], attributes: {status: {name: status}}}\n"
+        "slots: {code: {identifier: true}, status: {name: status}, full name: {name: full name}}\n",
+        encoding="utf-8")
+    schema, report = A.adapt(source, lokf=LOKF)
+    assert report.problems == []
+    assert schema["classes"]["NamedThing"]["name"] == "NamedThing"
+    assert schema["slots"]["n_status"]["name"] == "n_status"
+    assert schema["slots"]["full_name"]["name"] == "full_name"
+    assert schema["classes"]["Other"]["attributes"]["n_status"]["name"] == "n_status"
+    out = tmp_path / "n_lokf.yaml"
+    out.write_text(A.dump(schema, A.header(report)), encoding="utf-8")
+    assert A.verify(out, LOKF) == []
+
+
 def test_find_roots_picks_the_rootless_class_with_an_identifier():
     schema = _folded()
     A.drop_twins(schema)
